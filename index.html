@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flash Card App</title>
+
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#ffffff">
+<link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+<div id="menuScreen">
+    <h1>フラッシュカード</h1>
+    <button id="studyBtn">学習画面</button>
+    <button id="adminBtn">管理画面</button>
+</div>
+
+<div id="studyScreen" style="display:none">
+    <h2 id="deckTitle">学習画面</h2>
+    <div id="card">カードを選択してください</div>
+
+    <button id="prevBtn">← 前</button>
+    <button id="nextBtn">次 →</button>
+
+    <br><br>
+    <button id="backMenu1">メニューへ戻る</button>
+</div>
+
+<div id="adminScreen" style="display:none">
+    <h2>管理画面</h2>
+
+    <input type="text" id="deckName" placeholder="デッキ名">
+    <br>
+    <input type="file" id="csvFile" accept=".csv">
+
+    <hr>
+
+    <h3>デッキ一覧</h3>
+    <div id="deckList"></div>
+
+    <hr>
+
+    <button id="backMenu2">戻る</button>
+</div>
+
+<script>
+
+/* ================= IndexedDB ================= */
+
+const DB_NAME = "flashcardDB";
+const STORE_NAME = "decks";
+
+function openDB(){
+    return new Promise((resolve, reject)=>{
+        const request = indexedDB.open(DB_NAME, 1);
+
+        request.onupgradeneeded = e=>{
+            const db = e.target.result;
+            db.createObjectStore(STORE_NAME, { keyPath:"name" });
+        };
+
+        request.onsuccess = e=>resolve(e.target.result);
+        request.onerror = ()=>reject();
+    });
+}
+
+async function saveDeck(name, cards){
+    const db = await openDB();
+    const tx = db.transaction(STORE_NAME,"readwrite");
+    const store = tx.objectStore(STORE_NAME);
+    store.put({name, cards});
+}
+
+async function getAllDecks(){
+    const db = await openDB();
+    const tx = db.transaction(STORE_NAME,"readonly");
+    const store = tx.objectStore(STORE_NAME);
+
+    return new Promise(resolve=>{
+        const req = store.getAll();
+        req.onsuccess = ()=>resolve(req.result);
+    });
+}
+
+/* 🔥 追加：削除 */
+async function deleteDeck(name){
+    const db = await openDB();
+    const tx = db.transaction(STORE_NAME,"readwrite");
+    const store = tx.objectStore(STORE_NAME);
+    store.delete(name);
+}
+
+/* ================= App ================= */
+
+let decks = {};
+let currentDeck = null;
+let cards = [];
+let currentIndex = 0;
+let showFront = true;
+
+/* 画面 */
+const menu = document.getElementById("menuScreen");
+const study = document.getElementById("studyScreen");
+const admin = document.getElementById("adminScreen");
+const card = document.getElementById("card");
+
+function showMenu(){
+    menu.style.display="block";
+    study.style.display="none";
+    admin.style.display="none";
+}
+
+function showStudy(){
+    menu.style.display="none";
+    study.style.display="block";
+    admin.style.display="none";
+}
+
+function showAdmin(){
+    menu.style.display="none";
+    study.style.display="none";
+    admin.style.display="block";
+    renderDeckList();
+}
+
+/* ボタン */
+document.getElementById("studyBtn").onclick = showStudy;
+document.getElementById("adminBtn").onclick = showAdmin;
+document.getElementById("backMenu1").onclick = showMenu;
+document.getElementById("backMenu2").onclick = showMenu;
+
+/* 初期化 */
+async function init(){
+    const data = await getAllDecks();
+    data.forEach(d=>decks[d.name]=d.cards);
+}
+init();
+
+/* 🔥 デッキ一覧（削除ボタン付き） */
+function renderDeckList(){
+    const list = document.getElementById("deckList");
+    list.innerHTML="";
+
+    Object.keys(decks).forEach(name=>{
+
+        const container = document.createElement("div");
+
+        const btn = document.createElement("button");
+        btn.textContent = name;
+
+        btn.onclick=()=>{
+            currentDeck=name;
+            cards=decks[name];
+            currentIndex=0;
+            showFront=true;
+            showStudy();
+            showCard();
+        };
+
+        const delBtn = document.createElement("button");
+        delBtn.textContent = "削除";
+        delBtn.style.marginLeft = "10px";
+
+        delBtn.onclick = async ()=>{
+            if(confirm(name + " を削除しますか？")){
+
+                await deleteDeck(name);   // DB削除
+                delete decks[name];      // メモリ削除
+
+                renderDeckList();
+            }
+        };
+
+        container.appendChild(btn);
+        container.appendChild(delBtn);
+        list.appendChild(container);
+    });
+}
+
+/* CSV */
+document.getElementById("csvFile").addEventListener("change", async e=>{
+    const file = e.target.files[0];
+    if(!file) return;
+
+    const reader = new FileReader();
+
+    reader.onload = async ev=>{
+        const lines = ev.target.result.split(/\r?\n/);
+        const name = document.getElementById("deckName").value || file.name;
+
+        decks[name]=[];
+
+        lines.forEach(line=>{
+            if(!line.trim()) return;
+            const parts = line.split(",");
+            if(parts.length>=2){
+                decks[name].push({
+                    front:parts[0],
+                    back:parts[1]
+                });
+            }
+        });
+
+        await saveDeck(name, decks[name]);
+        renderDeckList();
+        alert("保存完了");
+    };
+
+    reader.readAsText(file);
+});
+
+/* カード */
+function showCard(){
+    if(cards.length===0){
+        card.textContent="カードなし";
+        return;
+    }
+
+    const c = cards[currentIndex];
+    card.textContent = showFront ? c.front : c.back;
+}
+
+card.onclick=()=>{
+    showFront=!showFront;
+    showCard();
+};
+
+document.getElementById("nextBtn").onclick=()=>{
+    currentIndex=(currentIndex+1)%cards.length;
+    showFront=true;
+    showCard();
+};
+
+document.getElementById("prevBtn").onclick=()=>{
+    currentIndex=(currentIndex-1+cards.length)%cards.length;
+    showFront=true;
+    showCard();
+};
+
+/* SW */
+if("serviceWorker" in navigator){
+    navigator.serviceWorker.register("sw.js");
+}
+
+</script>
+
+</body>
+</html>
